@@ -1047,6 +1047,10 @@ function monthlyFixedExpense(year) {
   return Models.monthlyFixedExpense(baseTransactionList(), year);
 }
 
+function dailyExpense(yearMonth) {
+  return Models.dailyExpense(baseTransactionList(), yearMonth);
+}
+
 function dailyTotals(yearMonth) {
   return Models.dailyTotals(baseTransactionList(), yearMonth);
 }
@@ -1129,6 +1133,7 @@ window.Store = {
   netWorthTrend,
   monthlyFixedExpense,
   dailyTotals,
+  dailyExpense,
   addInvestment,
   updateInvestment,
   deleteInvestment,

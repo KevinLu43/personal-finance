@@ -899,6 +899,60 @@ function buildTrendChart(months, lastYearMonth = '9999-12') {
   };
 }
 
+// One month's spending day by day: index 0 is the 1st. Counts what
+// monthlyTrend counts as 支出 (everything but income and transfers), so the
+// days add up to the month's 支出 card.
+function dailyExpense(transactions, yearMonth) {
+  const [y, m] = yearMonth.split('-').map(Number);
+  const days = new Array(new Date(y, m, 0).getDate()).fill(0);
+  for (const t of transactions) {
+    if (t.isDeleted || t.type === 'transfer' || t.type === 'income' || !t.date.startsWith(yearMonth)) continue;
+    days[Number(t.date.slice(8, 10)) - 1] += t.amount;
+  }
+  return days;
+}
+
+// 本月支出進度 as geometry over the same 300x100 viewBox the trend chart
+// uses, one column per day of the month: the month's running total against
+// the comparison month's (by day of month, so a 31st past a shorter month
+// carries that month's final total), and each day's own spend as a bar on
+// its own scale. Days after `shownThrough` (the rest of the current month)
+// keep their column but get no point or bar.
+function buildDailySpendChart(days, compareDays, shownThrough) {
+  const n = days.length;
+  const colWidth = 300 / n;
+  const xOf = (i) => colWidth * i + colWidth / 2;
+  const running = (list) => list.reduce((acc, v) => { acc.push((acc.length ? acc[acc.length - 1] : 0) + v); return acc; }, []);
+  const cum = running(days);
+  const compareCum = running(compareDays);
+  const compareAt = (i) => (compareCum.length ? compareCum[Math.min(i, compareCum.length - 1)] : 0);
+  const maxCum = Math.max(1, shownThrough ? cum[shownThrough - 1] : 0, compareCum.length ? compareCum[compareCum.length - 1] : 0);
+  const maxDay = Math.max(1, ...days.slice(0, shownThrough));
+  const cumY = (v) => 100 - (v / maxCum) * 100;
+  const barWidth = colWidth * 0.6;
+  const cols = days.map((amount, i) => {
+    const h = (amount / maxDay) * 100;
+    return {
+      day: i + 1,
+      x: xOf(i),
+      future: i >= shownThrough,
+      amount,
+      cum: cum[i],
+      compareCum: compareAt(i),
+      cumY: cumY(cum[i]),
+      barX: xOf(i) - barWidth / 2,
+      barY: 100 - h,
+      barH: h,
+    };
+  });
+  return {
+    cols,
+    barWidth,
+    points: cols.filter((c) => !c.future).map((c) => `${c.x},${c.cumY}`).join(' '),
+    comparePoints: compareCum.slice(0, n).map((v, i) => `${xOf(i)},${cumY(v)}`).join(' '),
+  };
+}
+
 // A ring built from stacked circle strokes: each row gets a dash whose
 // length is its share of the circle's circumference, offset by however much
 // the segments before it already used. The caller rotates the group -90deg
@@ -1801,6 +1855,8 @@ window.Models = {
   yearlySummary,
   monthlyTrend,
   buildTrendChart,
+  dailyExpense,
+  buildDailySpendChart,
   buildDonutSegments,
   labelBreakdown,
   dailyTotals,

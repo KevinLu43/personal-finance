@@ -149,6 +149,7 @@ const DashboardView = {
       month: now.getMonth() + 1, // 1-12
       query: '',
       typeFilters: [], // subset of expense/income/transfer; empty means "all"
+      detailListOpen: false, // month view: 記帳明細's date list shown without a search or filter
       editingId: null,
       expandedCategoryId: null, // which 分類支出 row is expanded, one at a time
       expandedOtherCategoryId: null, // which category folded under 支出分類's 其他 is expanded
@@ -167,6 +168,7 @@ const DashboardView = {
       trendPick: null, // index of the month picked on the trend chart, for the readout
       trendStyle: readTrendStyle(), // 收支與淨值趨勢 draws income/expense as 'bar' or 'line'
       fixedExpensePick: null, // year view: index of the month picked on 固定支出's chart, for the readout
+      dailyPick: null, // month view: index of the day picked on 本月支出進度, for the readout
       kpiCompareMode: 'prev', // month view only: 'prev' (較上月) | 'yoy' (較去年同月)
     };
   },
@@ -183,11 +185,13 @@ const DashboardView = {
       this.clearDonutFocus();
       this.expandedCreditCardId = null;
       this.trendPick = null;
+      this.dailyPick = null;
     },
     year() {
       this.clearDonutFocus();
       this.expandedCreditCardId = null;
       this.trendPick = null;
+      this.dailyPick = null;
       this.fixedExpensePick = null;
       this.expandedMonth = null;
       this.expandedDate = null;
@@ -343,6 +347,47 @@ const DashboardView = {
         { key: 'net', label: year ? '全年結餘' : '結餘', value: s.net, tone: s.net >= 0 ? 'income' : 'expense', delta: this.kpiDelta(s.net, p.net, true) },
         { key: 'worth', label: year ? '年底淨值' : '月底淨值', value: w.value, tone: w.value >= 0 ? 'income' : 'expense', changeText: (year ? '今年 ' : (this.kpiCompareMode === 'yoy' ? '較去年同月 ' : '本月 ')) + (w.change >= 0 ? '+' : '') + this.fmt(w.change), changeGood: w.change >= 0 },
       ];
+    },
+    // 本月支出進度: the month the running total is held against — last month,
+    // or the same month last year when the cards compare 較去年同月.
+    dailyCompareYearMonth() {
+      if (this.kpiCompareMode === 'yoy') return `${this.year - 1}-${String(this.month).padStart(2, '0')}`;
+      return this.month === 1 ? `${this.year - 1}-12` : `${this.year}-${String(this.month - 1).padStart(2, '0')}`;
+    },
+    dailyCompareName() {
+      return this.kpiCompareMode === 'yoy' ? '去年同月' : '上月';
+    },
+    // How many days of the selected month have happened: all of a past
+    // month, through today for this one, none for a month still to come
+    // (the panel hides then).
+    dailyShownThrough() {
+      const today = Models.localToday();
+      const ym = today.slice(0, 7);
+      if (this.yearMonth > ym) return 0;
+      const days = new Date(this.year, this.month, 0).getDate();
+      return this.yearMonth < ym ? days : Number(today.slice(8, 10));
+    },
+    dailySpendChart() {
+      return Models.buildDailySpendChart(Store.dailyExpense(this.yearMonth), Store.dailyExpense(this.dailyCompareYearMonth), this.dailyShownThrough);
+    },
+    // The picked day, or else the latest day that has happened: that day's
+    // spend, the running total through it, and where the comparison month
+    // stood by the same day.
+    dailyReadout() {
+      const cols = this.dailySpendChart.cols;
+      const picked = this.dailyPick !== null;
+      const c = cols[picked ? this.dailyPick : this.dailyShownThrough - 1];
+      if (!c) return null;
+      return { picked, label: `${this.month}/${c.day}`, amount: c.amount, cum: c.cum, compareCum: c.compareCum, diff: c.cum - c.compareCum };
+    },
+    // The picked day's spending, one row each — the same transactions its bar
+    // adds up, newest first, so they can be opened and edited right here.
+    dailyPickTransactions() {
+      if (this.dailyPick === null) return [];
+      const date = `${this.yearMonth}-${String(this.dailyPick + 1).padStart(2, '0')}`;
+      return Store.state.transactions
+        .filter((t) => !t.isDeleted && t.date === date && t.type !== 'transfer' && t.type !== 'income')
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     },
     // What the trend chart's picked month reads out: that month's income,
     // expense and net, plus net worth at its end.
@@ -722,6 +767,11 @@ const DashboardView = {
       }
       return groups;
     },
+    // Month view keeps 記帳明細 folded (本月支出進度 already lists each day's
+    // spending) until it is opened, searched or filtered.
+    detailListShown() {
+      return this.viewMode === 'year' || this.detailListOpen || !!this.query.trim() || this.typeFilters.length > 0;
+    },
     // Year view folds 記帳明細 by month — a whole year of dates in one list
     // is far too long to scroll — each month showing its count and totals and
     // opening onto its date groups. A search opens every month that has a
@@ -961,6 +1011,17 @@ const DashboardView = {
       const bar = this.trendChart.bars[i];
       if (bar && bar.future) return;
       this.trendPick = this.trendPick === i ? null : i;
+    },
+    pickDaily(i) {
+      const col = this.dailySpendChart.cols[i];
+      if (!col || col.future) return;
+      this.dailyPick = this.dailyPick === i ? null : i;
+    },
+    // Day-axis labels: the 1st, every 5th and the last, so a 31-column axis
+    // stays readable on a phone.
+    dailyAxisLabel(day) {
+      const last = this.dailySpendChart.cols.length;
+      return day === 1 || day === last || (day % 5 === 0 && last - day >= 3) ? String(day) : '';
     },
     fmtSignedPct(p) {
       return (p > 0 ? '+' : '') + p.toFixed(1) + '%';
@@ -1460,6 +1521,52 @@ const DashboardView = {
         </div>
       </section>
 
+      <section v-if="viewMode === 'month' && dailyShownThrough > 0" class="panel span-2">
+        <div class="view-header chart-header">
+          <h3>本月支出進度<span class="muted"> · <span class="nowrap">{{ year }} 年 {{ month }} 月</span></span></h3>
+          <div class="trend-legend">
+            <span class="legend-item"><span class="legend-line daily-cum"></span>本月累計</span>
+            <span class="legend-item"><span class="legend-line daily-compare"></span>{{ dailyCompareName }}累計</span>
+            <span class="legend-item"><span class="legend-dot expense square"></span>每日支出</span>
+          </div>
+        </div>
+        <div class="trend-readout">
+          <template v-if="dailyReadout">
+            <strong>{{ dailyReadout.picked ? dailyReadout.label : '截至 ' + dailyReadout.label }}</strong>
+            <span v-if="dailyReadout.picked" class="negative">當天 {{ fmt(dailyReadout.amount) }}</span>
+            <span>累計 {{ fmt(dailyReadout.cum) }}</span>
+            <span class="muted">{{ kpiCompareMode === 'yoy' ? '去年' : '上月' }}同期 {{ fmt(dailyReadout.compareCum) }}</span>
+            <span v-if="dailyReadout.diff !== 0" :class="dailyReadout.diff > 0 ? 'negative' : 'positive'">{{ dailyReadout.diff > 0 ? '多花' : '少花' }} {{ fmt(Math.abs(dailyReadout.diff)) }}</span>
+          </template>
+        </div>
+        <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="trend-svg">
+          <rect v-if="dailyPick !== null" :x="dailyPick * 300 / dailySpendChart.cols.length" y="-4" :width="300 / dailySpendChart.cols.length" height="108" class="trend-pick" />
+          <line x1="0" y1="100" x2="300" y2="100" class="trend-baseline" />
+          <polyline :points="dailySpendChart.comparePoints" class="daily-compare-line" />
+          <polyline :points="dailySpendChart.points" class="daily-cum-line" />
+          <rect v-for="(c, i) in dailySpendChart.cols" :key="'dhit-' + c.day" :x="i * 300 / dailySpendChart.cols.length" y="-4" :width="300 / dailySpendChart.cols.length" height="108" class="trend-hit" @click="pickDaily(i)" />
+        </svg>
+        <div class="view-header trend-sub-header">
+          <span class="trend-sub-title"><span class="legend-dot expense square"></span>每日支出</span>
+        </div>
+        <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="trend-svg daily-bars-svg">
+          <rect v-if="dailyPick !== null" :x="dailyPick * 300 / dailySpendChart.cols.length" y="-4" :width="300 / dailySpendChart.cols.length" height="108" class="trend-pick" />
+          <line x1="0" y1="100" x2="300" y2="100" class="trend-baseline" />
+          <template v-for="c in dailySpendChart.cols" :key="'dbar-' + c.day">
+            <rect v-if="!c.future && c.barH > 0" :x="c.barX" :y="c.barY" :width="dailySpendChart.barWidth" :height="c.barH" class="trend-bar expense" />
+          </template>
+          <rect v-for="(c, i) in dailySpendChart.cols" :key="'dbhit-' + c.day" :x="i * 300 / dailySpendChart.cols.length" y="-4" :width="300 / dailySpendChart.cols.length" height="108" class="trend-hit" @click="pickDaily(i)" />
+        </svg>
+        <div class="trend-labels daily-labels">
+          <span v-for="(c, i) in dailySpendChart.cols" :key="'dlbl-' + c.day" :class="{ picked: dailyPick === i, future: c.future }" @click="pickDaily(i)">{{ dailyAxisLabel(c.day) }}</span>
+        </div>
+        <div v-if="dailyPick !== null" class="daily-detail">
+          <div class="daily-detail-header">{{ month }}/{{ dailyPick + 1 }} 的支出<span class="muted"> · {{ dailyPickTransactions.length }} 筆</span></div>
+          <div v-if="dailyPickTransactions.length === 0" class="empty">這天沒有支出</div>
+          <TransactionRowItem v-for="t in dailyPickTransactions" :key="t.id" :transaction="t" @edit="openEdit" @remove="remove" />
+        </div>
+      </section>
+
       <section v-if="viewMode === 'year'" class="panel span-2">
         <div class="view-header chart-header">
           <h3>固定支出<span class="muted"> · <span class="nowrap">{{ year }} 年共 {{ fmt(recurringExpenseYearTotal + loanPaymentYearTotal) }}</span><span class="nowrap">(貸款含本金)</span></span></h3>
@@ -1798,7 +1905,10 @@ const DashboardView = {
       </div>
 
       <section class="panel span-2">
-        <h3>記帳明細</h3>
+        <h3 v-if="viewMode === 'year'">記帳明細</h3>
+        <h3 v-else class="detail-list-toggle" @click="detailListOpen = !detailListOpen">
+          <span class="expand-arrow" :class="{ open: detailListShown }">›</span>記帳明細<span class="muted"> · {{ query.trim() || typeFilters.length ? '符合 ' : '本月 ' }}{{ filteredTransactions.length }} 筆</span>
+        </h3>
 
         <div class="search-controls">
           <input class="search-field" v-model="query" placeholder="搜尋備註、分類、帳戶或標籤" />
@@ -1812,7 +1922,7 @@ const DashboardView = {
           </div>
         </div>
 
-        <div v-if="groupedByDate.length === 0" class="empty">找不到符合條件的紀錄</div>
+        <div v-if="detailListShown && groupedByDate.length === 0" class="empty">找不到符合條件的紀錄</div>
         <template v-if="viewMode === 'year'">
           <div v-for="m in monthGroups" :key="m.key" class="subsection">
             <div class="subsection-header clickable" @click="toggleMonthExpand(m.key)">
@@ -1828,7 +1938,7 @@ const DashboardView = {
             </div>
           </div>
         </template>
-        <DashboardDateGroups v-else :groups="groupedByDate" :expanded-date="expandedDate" @toggle="toggleDateExpand" @edit="openEdit" @remove="remove" />
+        <DashboardDateGroups v-else-if="detailListShown" :groups="groupedByDate" :expanded-date="expandedDate" @toggle="toggleDateExpand" @edit="openEdit" @remove="remove" />
       </section>
       </div>
 

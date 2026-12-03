@@ -231,6 +231,7 @@ body {
   transition: transform 0.15s;
 }
 .expand-arrow.open { transform: rotate(90deg); }
+.detail-list-toggle { cursor: pointer; user-select: none; }
 
 .category-detail {
   padding: 2px 0 10px 28px;
@@ -437,6 +438,18 @@ body {
 .trend-marker.net { stroke: var(--accent); stroke-width: 5; }
 .legend-dot.square { border-radius: 1px; }
 .legend-line { width: 14px; height: 0; border-top: 2px dashed var(--accent); }
+/* 本月支出進度: this month's running total solid, the comparison month's
+   a dashed grey line under it, each day's spend as bars below. */
+.legend-line.daily-cum { border-top: 2px solid var(--expense); }
+.legend-line.daily-compare { border-top: 2px dashed var(--muted); }
+.daily-cum-line,
+.daily-compare-line { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.daily-cum-line { stroke: var(--expense); }
+.daily-compare-line { stroke: var(--muted); stroke-dasharray: 5 4; stroke-width: 1.5; }
+.daily-bars-svg { height: 70px; }
+.daily-labels span { min-width: 0; white-space: nowrap; }
+.daily-detail { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.daily-detail-header { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 
 .trend-labels {
   display: flex;
