@@ -128,6 +128,7 @@ const InvestmentOverviewView = {
       perfYear: now.getFullYear(),
       perfScope: 'all', // 'all' or one of categoryOptions' values
       expandedPerfKey: null, // month view: which month's sells and dividends are listed
+      perfPick: null, // index of the period picked on 已實現績效's chart, for the readout
     };
   },
   computed: {
@@ -249,6 +250,19 @@ const InvestmentOverviewView = {
       // A year with nothing sold, paid or held says nothing; a month keeps its
       // place so the twelve still read as a calendar.
       return this.perfMode === 'year' ? rows.filter((r) => r.sells.length || r.dividends.length || r.heldCost > 0) : rows;
+    },
+    // The chart reads left to right in time; the year table lists newest first.
+    perfChartRows() {
+      return this.perfMode === 'year' ? [...this.perfRows].reverse() : this.perfRows;
+    },
+    perfChart() {
+      return Models.buildPerfChart(this.perfChartRows);
+    },
+    perfReadout() {
+      const row = this.perfPick === null ? null : this.perfChartRows[this.perfPick];
+      if (!row) return null;
+      const label = this.perfMode === 'year' ? `${row.label} 年` : `${this.perfYear} 年 ${row.label}`;
+      return { label, pl: row.pl, dividend: row.dividend, total: row.pl + row.dividend, heldCost: row.heldCost };
     },
     perfTotal() {
       const pl = this.perfRows.reduce((s, r) => s + r.pl, 0);
@@ -524,10 +538,19 @@ const InvestmentOverviewView = {
     setPerfMode(mode) {
       this.perfMode = mode;
       this.expandedPerfKey = null;
+      this.perfPick = null;
     },
     shiftPerfYear(delta) {
       this.perfYear += delta;
       this.expandedPerfKey = null;
+      this.perfPick = null;
+    },
+    setPerfScope(scope) {
+      this.perfScope = scope;
+      this.perfPick = null;
+    },
+    pickPerf(i) {
+      this.perfPick = this.perfPick === i ? null : i;
     },
     perfItemName(market, ticker) {
       const name = window.tickerName(market, ticker);
@@ -574,7 +597,9 @@ const InvestmentOverviewView = {
       <div class="panel-pair">
       <section v-if="allocationBreakdown.length" class="panel">
         <h3>資產配置<span class="muted"> · 上市/上櫃/ETF/美股,持股成本換算台幣</span></h3>
+        <div class="allocation-body">
         <DonutChart :segments="allocationSegments" :focus="donutFocusIndex('allocationSegments', allocationSegments)" @focus="toggleDonutFocus('allocationSegments', $event)" />
+        <div class="allocation-table">
         <div class="month-table-row month-table-header">
           <span class="month-table-cell month">分類</span>
           <span class="month-table-cell">佔比</span>
@@ -600,28 +625,74 @@ const InvestmentOverviewView = {
           <span class="month-table-cell" :class="totalRealizedPL >= 0 ? 'positive' : 'negative'">{{ totalRealizedPL >= 0 ? '+' : '' }}{{ fmt(totalRealizedPL) }}</span>
           <span class="month-table-cell" :class="totalDividend > 0 ? 'positive' : ''">{{ totalDividend > 0 ? '+' + fmt(totalDividend) : '-' }}</span>
         </div>
+        </div>
+        </div>
       </section>
 
       <section v-if="perfYears.length" class="panel">
-        <h3>已實現績效<span class="muted"> · 賣出損益 + 股利,換算台幣,不含還沒賣的漲跌</span></h3>
-        <div class="chip-row">
-          <span class="chip" :class="{ selected: perfMode === 'year' }" @click="setPerfMode('year')">每年</span>
-          <span class="chip" :class="{ selected: perfMode === 'month' }" @click="setPerfMode('month')">每月</span>
+        <div class="view-header chart-header">
+          <h3>已實現績效<span class="muted"> · 賣出損益 + 股利,換算台幣,不含還沒賣的漲跌</span></h3>
+          <div v-if="perfChartRows.length" class="trend-legend">
+            <span class="legend-item"><span class="legend-dot income square"></span>已實現損益</span>
+            <span class="legend-item"><span class="legend-dot dividend square"></span>股利</span>
+            <span class="legend-item"><span class="legend-dot held"></span>期末投入</span>
+          </div>
         </div>
-        <div class="chip-row" style="margin-bottom: 8px;">
-          <span class="chip" :class="{ selected: perfScope === 'all' }" @click="perfScope = 'all'">全部</span>
-          <span v-for="opt in categoryOptions" :key="opt.value" class="chip" :class="{ selected: perfScope === opt.value }" @click="perfScope = opt.value">{{ opt.label }}</span>
+        <div class="perf-toolbar">
+          <div class="trend-style-toggle" role="group" aria-label="每年或每月">
+            <button :class="{ active: perfMode === 'year' }" @click="setPerfMode('year')">每年</button>
+            <button :class="{ active: perfMode === 'month' }" @click="setPerfMode('month')">每月</button>
+          </div>
+          <div class="chip-row perf-scope">
+            <span class="chip" :class="{ selected: perfScope === 'all' }" @click="setPerfScope('all')">全部</span>
+            <span v-for="opt in categoryOptions" :key="opt.value" class="chip" :class="{ selected: perfScope === opt.value }" @click="setPerfScope(opt.value)">{{ opt.label }}</span>
+          </div>
+          <div v-if="perfMode === 'month'" class="month-nav perf-year-nav">
+            <button :disabled="perfYear <= perfYears[perfYears.length - 1]" @click="shiftPerfYear(-1)">‹</button>
+            <span class="month-label">{{ perfYear }} 年</span>
+            <button :disabled="perfYear >= perfYears[0]" @click="shiftPerfYear(1)">›</button>
+          </div>
         </div>
-        <div v-if="perfMode === 'month'" class="month-nav" style="margin-bottom: 8px;">
-          <button :disabled="perfYear <= perfYears[perfYears.length - 1]" @click="shiftPerfYear(-1)">‹</button>
-          <span class="month-label">{{ perfYear }} 年</span>
-          <button :disabled="perfYear >= perfYears[0]" @click="shiftPerfYear(1)">›</button>
-        </div>
+        <template v-if="perfChartRows.length">
+          <div class="trend-readout" :class="{ empty: !perfReadout }">
+            <template v-if="perfReadout">
+              <strong>{{ perfReadout.label }}</strong>
+              <span :class="signClass(perfReadout.pl)">損益 {{ fmtSigned(perfReadout.pl) }}</span>
+              <span :class="signClass(perfReadout.dividend)">股利 {{ fmtSigned(perfReadout.dividend) }}</span>
+              <span :class="signClass(perfReadout.total)">合計 {{ fmtSigned(perfReadout.total) }}</span>
+              <span>期末投入 {{ fmt(perfReadout.heldCost) }}</span>
+            </template>
+            <template v-else>點選{{ perfMode === 'year' ? '年度' : '月份' }}查看數字</template>
+          </div>
+          <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="trend-svg perf-svg">
+            <rect v-if="perfPick !== null" :x="perfPick * 300 / perfChart.cols.length" y="-4" :width="300 / perfChart.cols.length" height="108" class="trend-pick" />
+            <line x1="0" :y1="perfChart.baselineY" x2="300" :y2="perfChart.baselineY" class="trend-baseline" />
+            <template v-for="c in perfChart.cols" :key="'pb-' + c.key">
+              <rect v-if="c.plH > 0" :x="c.barX" :y="c.plY" :width="perfChart.barWidth" :height="c.plH" class="trend-bar" :class="c.loss ? 'expense' : 'income'" />
+              <rect v-if="c.divH > 0" :x="c.barX" :y="c.divY" :width="perfChart.barWidth" :height="c.divH" class="trend-bar dividend" />
+            </template>
+            <rect v-for="(c, i) in perfChart.cols" :key="'ph-' + c.key" :x="i * 300 / perfChart.cols.length" y="-4" :width="300 / perfChart.cols.length" height="108" class="trend-hit" @click="pickPerf(i)" />
+          </svg>
+          <div class="view-header trend-sub-header">
+            <span class="trend-sub-title"><span class="legend-dot held"></span>期末投入</span>
+          </div>
+          <svg viewBox="0 0 300 100" preserveAspectRatio="none" class="trend-svg perf-held-svg">
+            <rect v-if="perfPick !== null" :x="perfPick * 300 / perfChart.cols.length" y="-4" :width="300 / perfChart.cols.length" height="108" class="trend-pick" />
+            <polyline :points="perfChart.heldPoints" class="perf-held-line" />
+            <line v-for="c in perfChart.cols" :key="'pm-' + c.key" :x1="c.x" :y1="c.heldY" :x2="c.x" :y2="c.heldY" class="trend-marker held" />
+            <rect v-for="(c, i) in perfChart.cols" :key="'phh-' + c.key" :x="i * 300 / perfChart.cols.length" y="-4" :width="300 / perfChart.cols.length" height="108" class="trend-hit" @click="pickPerf(i)" />
+          </svg>
+          <div class="trend-labels perf-labels">
+            <span v-for="(r, i) in perfChartRows" :key="'pl-' + r.key" :class="{ picked: perfPick === i }" @click="pickPerf(i)">{{ perfMode === 'year' ? r.label : r.label.replace(' ', '') }}</span>
+          </div>
+        </template>
         <div class="month-table-row month-table-header">
           <span class="month-table-cell month">{{ perfMode === 'year' ? '年度' : '月份' }}</span>
           <span class="month-table-cell">已實現損益</span>
           <span class="month-table-cell">股利</span>
           <span class="month-table-cell">合計</span>
+          <span class="month-table-cell perf-wide">報酬率</span>
+          <span class="month-table-cell perf-wide">期末投入</span>
         </div>
         <div v-if="perfRows.length === 0" class="empty">{{ perfScope === 'all' ? '還沒有投資紀錄' : '這個分類還沒有投資紀錄' }}</div>
         <div v-for="row in perfRows" :key="row.key" class="perf-row">
@@ -633,8 +704,10 @@ const InvestmentOverviewView = {
             <span class="month-table-cell" :class="signClass(row.pl)">{{ row.sells.length ? fmtSigned(row.pl) : '-' }}</span>
             <span class="month-table-cell" :class="signClass(row.dividend)">{{ row.dividends.length ? fmtSigned(row.dividend) : '-' }}</span>
             <span class="month-table-cell" :class="signClass(row.total)" style="font-weight: 700;">{{ row.sells.length || row.dividends.length ? fmtSigned(row.total) : '-' }}</span>
+            <span class="month-table-cell perf-wide" :class="signClass(row.rate)" :title="row.rate !== null ? '賣出成本 ' + fmt(row.soldCost) : null">{{ row.rate !== null ? fmtRate(row.rate) : '-' }}</span>
+            <span class="month-table-cell perf-wide muted-cell">{{ row.heldCost > 0 ? fmt(row.heldCost) : '-' }}</span>
           </div>
-          <div v-if="row.rate !== null || row.heldCost > 0" class="perf-sub">
+          <div v-if="row.rate !== null || row.heldCost > 0" class="perf-sub perf-narrow">
             <template v-if="row.rate !== null">報酬率 <span :class="signClass(row.rate)">{{ fmtRate(row.rate) }}</span>(賣出成本 {{ fmt(row.soldCost) }})· </template>
             期末投入 {{ fmt(row.heldCost) }}
           </div>
@@ -655,8 +728,10 @@ const InvestmentOverviewView = {
             <span class="month-table-cell" :class="signClass(perfTotal.pl)">{{ fmtSigned(perfTotal.pl) }}</span>
             <span class="month-table-cell" :class="signClass(perfTotal.dividend)">{{ fmtSigned(perfTotal.dividend) }}</span>
             <span class="month-table-cell" :class="signClass(perfTotal.total)">{{ fmtSigned(perfTotal.total) }}</span>
+            <span class="month-table-cell perf-wide" :class="signClass(perfTotal.rate)" :title="perfTotal.rate !== null ? '賣出成本 ' + fmt(perfTotal.soldCost) : null">{{ perfTotal.rate !== null ? fmtRate(perfTotal.rate) : '-' }}</span>
+            <span class="month-table-cell perf-wide"></span>
           </div>
-          <div v-if="perfTotal.rate !== null" class="perf-sub">報酬率 <span :class="signClass(perfTotal.rate)">{{ fmtRate(perfTotal.rate) }}</span>(賣出成本 {{ fmt(perfTotal.soldCost) }})</div>
+          <div v-if="perfTotal.rate !== null" class="perf-sub perf-narrow">報酬率 <span :class="signClass(perfTotal.rate)">{{ fmtRate(perfTotal.rate) }}</span>(賣出成本 {{ fmt(perfTotal.soldCost) }})</div>
         </div>
         <p class="perf-note">報酬率 = 合計 ÷ 當期賣出股票的成本;期末投入 = 期末還持有的股票成本,只供參考,不算進報酬率。</p>
       </section>

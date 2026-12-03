@@ -1171,6 +1171,11 @@ button.primary {
      `auto 1fr` rows keep 交易明細 right under the donut however long the
      holdings list runs. Phones keep the plain one-column order. */
   .overview-summary { margin-bottom: 16px; }
+  /* Each takes the full row: 資產配置 with its donut beside the table,
+     已實現績效 with room for a year of bars and its two extra columns. */
+  .overview-summary .panel-pair { grid-template-columns: minmax(0, 1fr); }
+  .allocation-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 24px; align-items: center; }
+  .allocation-body .donut-chart { margin: 0 auto; }
   .holdings-grid {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     grid-template-rows: auto 1fr;
@@ -1340,6 +1345,35 @@ button.primary {
 .perf-sub .positive { color: var(--income); }
 .perf-sub .negative { color: var(--expense); }
 .perf-total { border-bottom: none; font-weight: 700; }
+/* 已實現績效's chart: 損益 green above the line / red below it, 股利 amber
+   stacked on top, and 期末投入 as its own line underneath. */
+.perf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.perf-toolbar .trend-style-toggle { margin-top: 0; }
+.perf-toolbar .chip-row { margin-top: 0; }
+.perf-year-nav { margin: 0 0 0 auto; gap: 6px; }
+.perf-year-nav button { width: 28px; height: 28px; }
+/* Phones: 每年/每月 and the year share the first line, the filters the next. */
+@media (max-width: 767px) {
+  .perf-toolbar .perf-scope { order: 3; flex-basis: 100%; }
+}
+.month-table-cell.muted-cell { color: var(--muted); }
+/* 報酬率 / 期末投入 are columns where the table has room, a line of small
+   print under each row on phones. */
+.perf-wide { display: none; }
+@media (min-width: 768px) {
+  .perf-wide { display: block; }
+  .perf-narrow { display: none; }
+  .perf-row .month-table-row { padding-bottom: 6px; }
+}
+.legend-dot.dividend { background: var(--warning); }
+.legend-dot.held { background: var(--accent); }
+.trend-bar.dividend { fill: var(--warning); opacity: 0.85; }
+.perf-svg { height: 110px; }
+.perf-held-svg { height: 60px; }
+.perf-held-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.trend-marker.held { stroke: var(--accent); stroke-width: 6; }
+.perf-labels { margin-bottom: 10px; }
+.perf-labels span { min-width: 0; white-space: nowrap; }
 .perf-note { font-size: 11px; color: var(--muted); margin: 8px 0 0; }
 
 /* 信用卡分期 in the 記帳 form: the two fields side by side, then a summary

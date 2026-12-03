@@ -899,6 +899,42 @@ function buildTrendChart(months, lastYearMonth = '9999-12') {
   };
 }
 
+// 已實現績效 as geometry over the trend chart's 300x100 viewBox, one column
+// per period (oldest first). Each column stacks 已實現損益 and 股利: a gain
+// with the dividend on top of it, a loss below the zero line with the
+// dividend still rising from 0. 期末投入 (cost still held at the period's
+// end) is a separate line on its own scale from 0, drawn under the bars.
+function buildPerfChart(rows) {
+  const n = rows.length || 1;
+  const colWidth = 300 / n;
+  const barWidth = Math.min(colWidth * 0.45, 28);
+  const maxValue = Math.max(1, ...rows.map((r) => Math.max(r.pl, 0) + r.dividend));
+  const minValue = Math.min(0, ...rows.map((r) => r.pl));
+  const range = maxValue - minValue || 1;
+  const y = (v) => 100 - ((v - minValue) / range) * 100;
+  const baselineY = y(0);
+  const maxHeld = Math.max(1, ...rows.map((r) => r.heldCost));
+  const heldY = (v) => 100 - (v / maxHeld) * 100;
+  const cols = rows.map((r, i) => {
+    const x = colWidth * i + colWidth / 2;
+    const plTop = y(Math.max(r.pl, 0));
+    const plBottom = y(Math.min(r.pl, 0));
+    const divBase = Math.max(r.pl, 0);
+    return {
+      key: r.key,
+      x,
+      barX: x - barWidth / 2,
+      plY: plTop,
+      plH: plBottom - plTop,
+      loss: r.pl < 0,
+      divY: y(divBase + r.dividend),
+      divH: y(divBase) - y(divBase + r.dividend),
+      heldY: heldY(r.heldCost),
+    };
+  });
+  return { cols, barWidth, baselineY, heldPoints: cols.map((c) => `${c.x},${c.heldY}`).join(' ') };
+}
+
 // One month's spending day by day: index 0 is the 1st. Counts what
 // monthlyTrend counts as 支出 (everything but income and transfers), so the
 // days add up to the month's 支出 card.
@@ -1855,6 +1891,7 @@ window.Models = {
   yearlySummary,
   monthlyTrend,
   buildTrendChart,
+  buildPerfChart,
   dailyExpense,
   buildDailySpendChart,
   buildDonutSegments,
