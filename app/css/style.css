@@ -612,6 +612,10 @@ body {
 .projected-summary .positive { color: var(--income); }
 .projected-list .list-row-title { color: var(--muted); }
 .projected-amount { color: var(--muted); }
+/* How a 預計 row gets booked: muted when it books itself, amber when it
+   needs the operator (a reminder, or a period ticked off when paying). */
+.projected-booking { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.projected-booking.manual { color: var(--warning); }
 .projected-amount.positive { color: var(--income); }
 .calendar-day.selected,
 .calendar-day.holiday.selected { background: var(--accent); }

@@ -353,7 +353,7 @@ const RecurringTransactionsPanel = {
   template: `
     <section class="panel span-2">
       <div class="view-header">
-        <h3>固定收支<span class="muted"> · 每月自動記帳</span></h3>
+        <h3>固定收支<span class="muted"> · 每月記帳</span></h3>
         <button class="primary" @click="openNew">+ 新增</button>
       </div>
 

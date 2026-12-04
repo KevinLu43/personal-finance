@@ -191,27 +191,39 @@ const TransactionsView = {
       return a ? a.name : '';
     },
     // One line of the selected day's 預計 list: what it is and where from.
+    // A loan books its installments only once it knows which account pays them.
+    loanBooks(accountId) {
+      const loan = Store.state.accounts.find((a) => a.id === accountId);
+      return !!(loan && loan.loanPayFromAccountId);
+    },
+    // Each row says how it gets booked, since not all of them book themselves:
+    // fixed rules and loans do on the day; an installment period is booked by
+    // ticking it when paying the card; a card's due date and a pledge's
+    // maturity are reminders only.
     projectedRow(p) {
-      if (p.kind === 'card') return { icon: '💳', name: '信用卡繳款', sub: this.accountNameOf(p.accountId), amount: '' };
+      const AUTO = { text: '到期當天自動記帳', manual: false };
+      if (p.kind === 'card') return { icon: '💳', name: '信用卡繳款', sub: this.accountNameOf(p.accountId), amount: '', booking: { text: '提醒 · 繳款後請自行記一筆轉帳', manual: true } };
       if (p.kind === 'loan') {
-        return { icon: '🏦', name: '貸款還款', sub: `${this.accountNameOf(p.accountId)} 第 ${p.installment}/${p.installments} 期 · 本金 + 利息(預估)`, amount: p.amount ? '-' + this.fmt(this.projectedBase(p)) : '' };
+        return { icon: '🏦', name: '貸款還款', sub: `${this.accountNameOf(p.accountId)} 第 ${p.installment}/${p.installments} 期 · 本金 + 利息(預估)`, amount: p.amount ? '-' + this.fmt(this.projectedBase(p)) : '', booking: this.loanBooks(p.accountId) ? AUTO : { text: '缺少扣款帳戶,不會自動記帳', manual: true } };
       }
       if (p.kind === 'pledge') {
         const name = window.tickerName(p.market, p.ticker);
-        return { icon: '📌', name: '質押到期', sub: `${p.ticker}${name ? ' ' + name : ''} · ${this.accountNameOf(p.accountId)}`, amount: '' };
+        return { icon: '📌', name: '質押到期', sub: `${p.ticker}${name ? ' ' + name : ''} · ${this.accountNameOf(p.accountId)}`, amount: '', booking: { text: '提醒 · 不會自動記帳', manual: true } };
       }
       const category = Store.state.categories.find((c) => c.id === p.categoryId);
       const from = this.accountNameOf(p.accountId);
       const rule = Store.state.recurringTransactions.find((r) => p.key.startsWith(`rec:${r.id}:`));
       if (p.type === 'transfer') {
-        return { icon: '🔁', name: p.note || '轉帳', sub: `${from} → ${this.accountNameOf(p.toAccountId)}`, amount: this.fmt(p.amount), sign: '' };
+        return { icon: '🔁', name: p.note || '轉帳', sub: `${from} → ${this.accountNameOf(p.toAccountId)}`, amount: this.fmt(p.amount), sign: '', booking: AUTO };
       }
+      const installment = !!(rule && rule.installment);
       return {
         icon: category ? category.icon : '❔',
         name: p.note || (category ? category.name : '固定收支'),
-        sub: rule && rule.installment ? `信用卡分期 · ${from}` : `固定${p.type === 'income' ? '收入' : '支出'} · ${p.type === 'income' ? '存入' : '從'}${from}`,
+        sub: installment ? `信用卡分期 · ${from}` : `固定${p.type === 'income' ? '收入' : '支出'} · ${p.type === 'income' ? '存入' : '從'}${from}`,
         amount: (p.type === 'income' ? '+' : '-') + this.fmt(this.projectedBase(p)),
         sign: p.type,
+        booking: installment ? { text: '繳卡費時勾選這期才會入帳', manual: true } : AUTO,
       };
     },
 
@@ -297,12 +309,13 @@ const TransactionsView = {
         <div v-if="selectedHoliday.name" class="selected-day-holiday" :class="{ off: selectedHoliday.off }">{{ selectedHoliday.name }}</div>
 
         <div v-if="selectedProjected.length" class="subsection projected-list">
-          <div class="subsection-header"><span>預計 · 到期當天自動記帳</span></div>
+          <div class="subsection-header"><span>預計</span></div>
           <div v-for="p in selectedProjected" :key="p.key" class="list-row">
             <span class="icon-badge-sm">{{ projectedRow(p).icon }}</span>
             <div class="list-row-main">
               <div class="list-row-title">{{ projectedRow(p).name }}</div>
               <div class="list-row-sub">{{ projectedRow(p).sub }}</div>
+              <div class="projected-booking" :class="{ manual: projectedRow(p).booking.manual }">{{ projectedRow(p).booking.text }}</div>
             </div>
             <div class="list-row-amount projected-amount" :class="projectedRow(p).sign === 'income' ? 'positive' : ''">{{ projectedRow(p).amount }}</div>
           </div>
