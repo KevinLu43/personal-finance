@@ -93,12 +93,13 @@ const DashboardAccountGroups = {
 // folded under 其他 render through the same code.
 const LabelDetail = {
   props: ['detail'],
-  // A row carrying `tx` (a 消費明細 line) opens that transaction when tapped.
+  // A row carrying `tx` (a 消費明細 line) opens that transaction when tapped;
+  // one carrying `items` (無標籤) unfolds onto those transactions instead.
   emits: ['edit'],
   data() {
     // What the operator has toggled; a section not in here follows its own
     // default (`open` from the parent — the short ones open, the long ones folded).
-    return { toggled: {} };
+    return { toggled: {}, openRow: null };
   },
   methods: {
     isOpen(sec) {
@@ -106,6 +107,10 @@ const LabelDetail = {
     },
     toggle(sec) {
       this.toggled[sec.title] = !this.isOpen(sec);
+    },
+    onRow(r) {
+      if (r.items) this.openRow = this.openRow === r.key ? null : r.key;
+      else if (r.tx) this.$emit('edit', r.tx);
     },
   },
   template: `
@@ -115,13 +120,21 @@ const LabelDetail = {
         <span class="expand-arrow" :class="{ open: isOpen(sec) }">›</span>{{ sec.title }}<span class="heading-count">{{ sec.rows.length }}</span>
       </div>
       <template v-if="isOpen(sec)">
-        <div v-for="r in sec.rows" :key="r.key" class="category-detail-row" :class="{ 'clickable-row': r.tx }" @click="r.tx && $emit('edit', r.tx)">
-          <span class="category-detail-note">{{ r.name }}</span>
-          <span class="category-detail-bar-track">
-            <span class="category-detail-bar-fill" :style="{ width: r.pct + '%', background: r.color }"></span>
-          </span>
-          <span class="category-detail-amount" :class="{ wide: r.wide }">{{ r.text }}</span>
-        </div>
+        <template v-for="r in sec.rows" :key="r.key">
+          <div class="category-detail-row" :class="{ 'clickable-row': r.tx || r.items }" @click="onRow(r)">
+            <span class="category-detail-note"><span v-if="r.items" class="expand-arrow" :class="{ open: openRow === r.key }">›</span>{{ r.name }}</span>
+            <span class="category-detail-bar-track">
+              <span class="category-detail-bar-fill" :style="{ width: r.pct + '%', background: r.color }"></span>
+            </span>
+            <span class="category-detail-amount" :class="{ wide: r.wide }">{{ r.text }}</span>
+          </div>
+          <template v-if="r.items && openRow === r.key">
+            <div v-for="it in r.items" :key="it.key" class="category-detail-row clickable-row unlabelled-item" @click="$emit('edit', it.tx)">
+              <span class="category-detail-note">{{ it.name }}</span>
+              <span class="category-detail-amount wide">{{ it.text }}</span>
+            </div>
+          </template>
+        </template>
       </template>
     </template>
   `,
@@ -156,6 +169,7 @@ const DashboardView = {
       categorySectionToggled: {}, // year view: that row's sections the operator folded/unfolded, by title
       expandedLabelId: null, // which 標籤統計 row is expanded, one at a time
       expandedOtherLabelId: null, // ...and, when that row is 其他, which label inside it is expanded
+      expandedUnlabelledCategoryId: null, // 分類支出: which category's 無標籤 row lists its transactions
       labelScope: 'period', // 標籤統計 reads the selected month/year ('period') or every date ('all') — for a trip spanning months
       labelKind: 'expense', // 標籤統計 reads expenses or (toggled) transfers — kept apart, a transfer isn't spending
       incomeOtherOpen: false, // 收入分類's folded 其他 row
@@ -1105,6 +1119,7 @@ const DashboardView = {
           color: l.label.id === '__none__' ? l.label.color : undefined,
           pct: d.amount > 0 ? (l.amount / d.amount) * 100 : 0,
           text: this.fmt(l.amount),
+          items: l.label.id === '__none__' ? this.unlabelledItems(this.periodExpenseTransactions.filter((t) => t.categoryId === d.category.id)) : undefined,
         })),
       }] : [];
       if (this.viewMode === 'year') {
@@ -1146,7 +1161,7 @@ const DashboardView = {
       });
       const labelRows = [...byLabel.entries()].sort((a, b) => b[1] - a[1]).map(([id, amount]) => {
         const l = Store.state.labels.find((x) => x.id === id);
-        return { key: id || '__none__', name: l ? `${l.icon || '🏷️'} ${l.name}` : '(無標籤)', color: (l && l.color) || '#adb5bd', pct: share(amount), text: this.fmt(amount) };
+        return { key: id || '__none__', name: l ? `${l.icon || '🏷️'} ${l.name}` : '(無標籤)', color: (l && l.color) || '#adb5bd', pct: share(amount), text: this.fmt(amount), items: l ? undefined : this.unlabelledItems(txs) };
       });
       const max = Math.max(...txs.map((t) => t.amount), 1);
       const itemRows = txs
@@ -1190,6 +1205,24 @@ const DashboardView = {
     categoryLabelBreakdown(categoryId) {
       const inCategory = this.periodExpenseTransactions.filter((t) => t.categoryId === categoryId);
       return Models.labelBreakdown(inCategory, Store.state.transactionLabels, Store.state.labels);
+    },
+    // The transactions among `txs` that carry no label, newest first, as rows
+    // to tap and edit — what a 無標籤 row opens onto, so a missing label can
+    // be found and added. `withYear` for lists that can span years.
+    unlabelledItems(txs, withYear = false) {
+      const tagged = new Set(Store.state.transactionLabels.map((tl) => tl.transactionId));
+      return txs
+        .filter((t) => !tagged.has(t.id))
+        .sort((a, b) => (a.date === b.date ? (a.updatedAt < b.updatedAt ? 1 : -1) : a.date < b.date ? 1 : -1))
+        .map((t) => {
+          const c = Store.state.categories.find((x) => x.id === t.categoryId);
+          const day = withYear ? t.date.replace(/-/g, '/') : `${Number(t.date.slice(5, 7))}/${Number(t.date.slice(8, 10))}`;
+          const what = [c ? c.name : '(未分類)', t.note].filter(Boolean).join(' · ');
+          return { key: t.id, tx: t, name: `${day} ${what}`, text: this.fmt(t.amount) };
+        });
+    },
+    toggleUnlabelledCategory(categoryId) {
+      this.expandedUnlabelledCategoryId = this.expandedUnlabelledCategoryId === categoryId ? null : categoryId;
     },
     // The category's 依標籤 rows, closed by 無標籤 when part of it carries none.
     categoryLabelRows(categoryId) {
@@ -1680,19 +1713,27 @@ const DashboardView = {
                     <span class="category-detail-amount">{{ fmt(d.amount) }}</span>
                   </div>
                   <div v-if="expandedOtherCategoryId === d.category.id" class="category-detail">
-                    <LabelDetail :detail="otherCategoryDetail(d)" />
+                    <LabelDetail :detail="otherCategoryDetail(d)" @edit="openEdit" />
                   </div>
                 </template>
               </template>
               <template v-else>
                 <div v-if="categoryLabelBreakdown(row.category.id).length === 0" class="empty">這個分類底下的交易都還沒有標籤</div>
-                <div v-for="d in (categoryLabelBreakdown(row.category.id).length ? categoryLabelRows(row.category.id) : [])" :key="d.label.id" class="category-detail-row" :class="{ muted: d.label.id === '__none__' }">
-                  <span class="category-detail-note">{{ d.label.name }}</span>
-                  <span class="category-detail-bar-track">
-                    <span class="category-detail-bar-fill" :style="{ width: (d.amount / row.amount * 100) + '%', background: d.label.id === '__none__' ? d.label.color : undefined }"></span>
-                  </span>
-                  <span class="category-detail-amount">{{ fmt(d.amount) }}</span>
-                </div>
+                <template v-for="d in (categoryLabelBreakdown(row.category.id).length ? categoryLabelRows(row.category.id) : [])" :key="d.label.id">
+                  <div class="category-detail-row" :class="{ muted: d.label.id === '__none__', 'clickable-row': d.label.id === '__none__' }" @click="d.label.id === '__none__' && toggleUnlabelledCategory(row.category.id)">
+                    <span class="category-detail-note"><span v-if="d.label.id === '__none__'" class="expand-arrow" :class="{ open: expandedUnlabelledCategoryId === row.category.id }">›</span>{{ d.label.name }}</span>
+                    <span class="category-detail-bar-track">
+                      <span class="category-detail-bar-fill" :style="{ width: (d.amount / row.amount * 100) + '%', background: d.label.id === '__none__' ? d.label.color : undefined }"></span>
+                    </span>
+                    <span class="category-detail-amount">{{ fmt(d.amount) }}</span>
+                  </div>
+                  <template v-if="d.label.id === '__none__' && expandedUnlabelledCategoryId === row.category.id">
+                    <div v-for="it in unlabelledItems(periodExpenseTransactions.filter((t) => t.categoryId === row.category.id))" :key="it.key" class="category-detail-row clickable-row unlabelled-item" @click="openEdit(it.tx)">
+                      <span class="category-detail-note">{{ it.name }}</span>
+                      <span class="category-detail-amount wide">{{ it.text }}</span>
+                    </div>
+                  </template>
+                </template>
               </template>
               </template>
               <template v-if="viewMode === 'year'">
@@ -1845,11 +1886,20 @@ const DashboardView = {
             <LabelDetail v-else :detail="labelDetail(row.label.id, row.amount)" />
           </div>
         </div>
-        <div v-if="labelBreakdown.length && unlabelledAmount > 0" class="bar-row muted">
-          <span class="icon-badge-sm" style="background: #adb5bd30">∅</span>
-          <span class="bar-name">無標籤</span>
-          <span class="bar-amount">{{ fmt(unlabelledAmount) }} · {{ fmtLabelPercent(unlabelledAmount) }}</span>
-        </div>
+        <template v-if="labelBreakdown.length && unlabelledAmount > 0">
+          <div class="bar-row muted clickable" @click="toggleLabelExpand('__none__')">
+            <span class="icon-badge-sm" style="background: #adb5bd30">∅</span>
+            <span class="bar-name">無標籤</span>
+            <span class="expand-arrow" :class="{ open: expandedLabelId === '__none__' }">›</span>
+            <span class="bar-amount">{{ fmt(unlabelledAmount) }} · {{ fmtLabelPercent(unlabelledAmount) }}</span>
+          </div>
+          <div v-if="expandedLabelId === '__none__'" class="category-detail">
+            <div v-for="it in unlabelledItems(labelScopeTransactions, labelScope === 'all' || viewMode === 'year')" :key="it.key" class="category-detail-row clickable-row unlabelled-item" @click="openEdit(it.tx)">
+              <span class="category-detail-note">{{ it.name }}</span>
+              <span class="category-detail-amount wide">{{ it.text }}</span>
+            </div>
+          </div>
+        </template>
         <div v-if="labelBreakdown.length" class="muted asset-formula">百分比是佔{{ labelScope === 'all' ? '全部' : (viewMode === 'year' ? '本年' : '本月') }}{{ labelKind === 'transfer' ? '轉帳' : '支出' }}的比例;一筆有多個標籤時會分別計入,所以各列不加總</div>
       </section>
 
