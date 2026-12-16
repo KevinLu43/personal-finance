@@ -284,6 +284,7 @@ function newAccount(fields) {
     // with that specific account's broker, not a market-wide constant.
     market: isBrokerage ? fields.market : null,
     feeRate: isBrokerage ? Number(fields.feeRate) || 0 : null,
+    minFee: isBrokerage ? Number(fields.minFee) || 0 : null,
     stockTaxRate: isBrokerage ? Number(fields.stockTaxRate) || 0 : null,
     etfTaxRate: isBrokerage ? Number(fields.etfTaxRate) || 0 : null,
     // A loan account's type and annual rate (a fraction, like the brokerage
@@ -518,12 +519,17 @@ function yearlySummary(transactions, categories, year) {
 // brokerage plan, not a government rate, and the US side has no
 // transaction-tax equivalent at all.
 const FEE_RATES = { TW: 0.001425, US: 0.0008 };
+// Smallest fee a trade is charged, in the account's own currency. US 複委託
+// plans commonly charge at least US$1 a trade; TW is left at 0 because its
+// 最低 20 元 doesn't apply to 零股 at most brokers — set it per account.
+const MIN_FEES = { TW: 0, US: 1 };
 const TW_STOCK_TAX_RATE = 0.003;
 const TW_ETF_TAX_RATE = 0.001;
 
 function defaultRatesFor(market) {
   return {
     feeRate: FEE_RATES[market] || 0,
+    minFee: MIN_FEES[market] || 0,
     stockTaxRate: market === 'TW' ? TW_STOCK_TAX_RATE : 0,
     etfTaxRate: market === 'TW' ? TW_ETF_TAX_RATE : 0,
   };
@@ -550,16 +556,35 @@ function twInvestmentCategory(ticker) {
 // rates rather than a hardcoded market table — the account is where a
 // real discount or plan actually lives (docs: PLAN discussion with the
 // operator, 2026-09). No account selected yet means nothing to suggest.
+// Rounded to the smallest unit of the market's currency: whole 元 for TW,
+// cents for US — rounding a USD fee to a whole dollar turned most 複委託
+// fees (0.08% of a few hundred dollars) into 0.
+function roundToCurrency(n, code) {
+  const f = 10 ** ((CURRENCIES[code] || CURRENCIES.TWD).decimals || 0);
+  return Math.round(n * f) / f;
+}
+
 function suggestedFee(account, price, quantity) {
   if (!account) return 0;
-  return Math.round(price * quantity * (account.feeRate || 0));
+  const amount = price * quantity;
+  if (!(amount > 0)) return 0;
+  const fee = roundToCurrency(amount * (account.feeRate || 0), marketCurrency(account.market));
+  return Math.max(fee, accountMinFee(account));
+}
+
+// An account saved before 最低手續費 existed has none stored: it gets its
+// market's default, so an older US account picks up the US$1 minimum too.
+function accountMinFee(account) {
+  if (!account) return 0;
+  if (account.minFee != null && account.minFee !== '') return Number(account.minFee) || 0;
+  return MIN_FEES[account.market] || 0;
 }
 
 // Only a TW account's sells carry a transaction tax.
 function suggestedTax(account, action, ticker, price, quantity) {
   if (!account || account.market !== 'TW' || action !== 'sell') return 0;
   const rate = isTaiwanEtfTicker(ticker) ? (account.etfTaxRate || 0) : (account.stockTaxRate || 0);
-  return Math.round(price * quantity * rate);
+  return roundToCurrency(price * quantity * rate, 'TWD');
 }
 
 function newInvestment(fields) {
@@ -1902,6 +1927,7 @@ window.Models = {
   isTaiwanEtfTicker,
   twInvestmentCategory,
   suggestedFee,
+  accountMinFee,
   suggestedTax,
   investmentAmounts,
   dailyInvestmentTotals,

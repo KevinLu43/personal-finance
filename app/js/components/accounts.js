@@ -28,6 +28,14 @@ const AccountRowItem = {
     isBrokerage() {
       return this.account.kind === 'brokerage';
     },
+    feeRateDisplay() {
+      return ((this.account.feeRate || 0) * 100).toLocaleString('zh-TW', { maximumFractionDigits: 4 });
+    },
+    minFeeDisplay() {
+      const min = Models.accountMinFee(this.account);
+      if (!(min > 0)) return '';
+      return this.account.market === 'US' ? 'US$' + Models.formatMoney(min, 'USD') : Models.formatMoney(min, 'TWD') + ' 元';
+    },
     // A credit card or loan's stored balance is what is owed (a positive
     // figure). It displays as a negative number here — debt reads the same
     // red/negative way an expense does everywhere else in the app, rather
@@ -126,7 +134,7 @@ const AccountRowItem = {
           <span v-if="account.isDefault"> · 預設帳戶</span>
           <span v-if="isCredit && account.statementDay"> · {{ account.statementDay }} 日結帳</span>
           <span v-if="isCredit && account.paymentDay"> · {{ account.paymentDay }} 日繳款</span>
-          <span v-if="isBrokerage"> · {{ account.market === 'TW' ? '台股' : '美股' }} · 手續費 {{ feeRateDisplay }}%</span>
+          <span v-if="isBrokerage"> · {{ account.market === 'TW' ? '台股' : '美股' }} · 手續費 {{ feeRateDisplay }}%<template v-if="minFeeDisplay">(最低 {{ minFeeDisplay }})</template></span>
         </div>
         <div v-for="o in overdueOnCard" :key="o.recurring.id" class="list-row-sub negative">⚠ 分期逾期未記:{{ o.recurring.installment.item || o.recurring.note }} {{ o.periods }} 期(繳款日 {{ o.since }}起),記繳卡費時勾選即可</div>
         <div v-if="cardStatus && cardStatus.available !== null" class="credit-usage">
@@ -291,6 +299,7 @@ const AccountsView = {
       // Round off the float noise *100 produces (0.001425 * 100 ===
       // 0.14250000000000002) — real, but not a number worth showing.
       this.form.feeRate = Math.round(defaults.feeRate * 1000000) / 10000;
+      this.form.minFee = defaults.minFee;
       this.form.stockTaxRate = Math.round(defaults.stockTaxRate * 1000000) / 10000;
       this.form.etfTaxRate = Math.round(defaults.etfTaxRate * 1000000) / 10000;
     },
@@ -322,7 +331,7 @@ const AccountsView = {
       const payFrom = payable.find((a) => a.isDefault) || payable[0];
       return {
         name: '', kind: 'cash', icon: Models.accountIcon({ kind: 'cash' }), color: '#adb5bd', currency: 'TWD', initialBalance: 0, creditLimit: 0, paymentDay: '', statementDay: '',
-        market: 'TW', feeRate: 0, stockTaxRate: 0, etfTaxRate: 0,
+        market: 'TW', feeRate: 0, minFee: 0, stockTaxRate: 0, etfTaxRate: 0,
         loanType: 'pledge', loanRate: 0, loanInstallments: 12, loanPaidInstallments: 0,
         loanNextDue: Models.addMonthClamped(today, Number(today.slice(8, 10))), loanPayFromAccountId: payFrom ? payFrom.id : '',
       };
@@ -331,12 +340,13 @@ const AccountsView = {
       this.editingId = 'new';
       this.rateFieldsTouched = false;
       this.iconTouched = false;
-      const defaults = kind === 'brokerage' ? Models.defaultRatesFor('TW') : { feeRate: 0, stockTaxRate: 0, etfTaxRate: 0 };
+      const defaults = kind === 'brokerage' ? Models.defaultRatesFor('TW') : { feeRate: 0, minFee: 0, stockTaxRate: 0, etfTaxRate: 0 };
       this.form = {
         ...this.blankForm(),
         kind,
         icon: Models.accountIcon({ kind }),
         feeRate: Math.round(defaults.feeRate * 1000000) / 10000,
+        minFee: defaults.minFee,
         stockTaxRate: Math.round(defaults.stockTaxRate * 1000000) / 10000,
         etfTaxRate: Math.round(defaults.etfTaxRate * 1000000) / 10000,
       };
@@ -358,6 +368,7 @@ const AccountsView = {
         statementDay: account.statementDay || '',
         market: account.market || 'TW',
         feeRate: Math.round((account.feeRate || 0) * 1000000) / 10000,
+        minFee: Models.accountMinFee(account),
         stockTaxRate: Math.round((account.stockTaxRate || 0) * 1000000) / 10000,
         etfTaxRate: Math.round((account.etfTaxRate || 0) * 1000000) / 10000,
         loanType: account.loanType || 'other',
@@ -386,6 +397,7 @@ const AccountsView = {
         statementDay: this.form.kind === 'credit_card' && Number(this.form.statementDay) > 0 ? Math.min(31, Math.round(Number(this.form.statementDay))) : null,
         market: this.form.kind === 'brokerage' ? this.form.market : null,
         feeRate: this.form.kind === 'brokerage' ? (Number(this.form.feeRate) || 0) / 100 : null,
+        minFee: this.form.kind === 'brokerage' ? Number(this.form.minFee) || 0 : null,
         stockTaxRate: this.form.kind === 'brokerage' ? (Number(this.form.stockTaxRate) || 0) / 100 : null,
         etfTaxRate: this.form.kind === 'brokerage' ? (Number(this.form.etfTaxRate) || 0) / 100 : null,
         loanType: this.form.kind === 'loan' ? this.form.loanType : null,
@@ -711,6 +723,9 @@ const AccountsView = {
             <template v-if="form.kind === 'brokerage'">
               <label>手續費率(%) <input type="number" step="0.0001" v-model.number="form.feeRate" @input="rateFieldsTouched = true" />
                 <span class="field-hint">買賣都適用,小數表示,例如 0.1425 代表 0.1425%</span>
+              </label>
+              <label>最低手續費({{ form.market === 'US' ? 'USD' : '元' }}) <input type="number" min="0" :step="form.market === 'US' ? 0.01 : 1" v-model.number="form.minFee" @input="rateFieldsTouched = true" />
+                <span class="field-hint">每筆交易至少收這個金額,依費率算出來比較低時就用它;填 0 代表沒有最低</span>
               </label>
               <template v-if="form.market === 'TW'">
                 <label>股票交易稅率(%,僅賣出) <input type="number" step="0.0001" v-model.number="form.stockTaxRate" @input="rateFieldsTouched = true" /></label>

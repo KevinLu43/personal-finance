@@ -163,6 +163,11 @@ const InvestmentFormModal = {
     selectedAccount() {
       return Store.state.accounts.find((a) => a.id === this.form.accountId) || null;
     },
+    minFeeHint() {
+      const min = Models.accountMinFee(this.selectedAccount);
+      if (!(min > 0)) return '';
+      return this.selectedAccount.market === 'US' ? 'US$' + Models.formatMoney(min, 'USD') : Models.formatMoney(min, 'TWD') + ' 元';
+    },
     taxApplies() {
       return !!this.selectedAccount && this.selectedAccount.market === 'TW' && this.form.action === 'sell';
     },
@@ -417,9 +422,9 @@ const InvestmentFormModal = {
             <label>數量 <input type="number" v-model="form.quantity" min="0" step="0.0001" />
               <span v-if="sellError" class="field-hint negative">{{ sellError }}</span>
             </label>
-            <label>手續費 <input type="number" v-model="form.fee" min="0" @input="feeTouched = true" />
+            <label>手續費 <input type="number" v-model="form.fee" min="0" :step="selectedAccount && selectedAccount.market === 'US' ? 0.01 : 1" @input="feeTouched = true" />
               <span class="field-hint" v-if="selectedAccount">
-                依「{{ selectedAccount.name }}」設定的 {{ (selectedAccount.feeRate * 100).toLocaleString('zh-TW', { maximumFractionDigits: 4 }) }}% 自動試算,可自行調整
+                依「{{ selectedAccount.name }}」設定的 {{ (selectedAccount.feeRate * 100).toLocaleString('zh-TW', { maximumFractionDigits: 4 }) }}%<template v-if="minFeeHint">、最低 {{ minFeeHint }}</template> 自動試算,可自行調整
               </span>
             </label>
             <label v-if="taxApplies">交易稅 <input type="number" v-model="form.tax" min="0" @input="taxTouched = true" />
